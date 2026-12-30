@@ -1,0 +1,11 @@
+{
+  "name": "superbed-image-uploader",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Native image uploader for Superbed",
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/build.cjs",
+    "test": "npm run build && node --test tests/*.test.cjs"
+  }
+}

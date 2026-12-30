@@ -1,0 +1,20 @@
+.superbed-upload-file-input {
+  display: block;
+  max-width: 100%;
+  margin: var(--size-4-2) 0;
+}
+.superbed-upload-result {
+  width: 100%;
+  min-height: 8rem;
+  resize: vertical;
+  font-family: var(--font-monospace);
+}
+.superbed-upload-status {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.superbed-account-link {
+  display: inline-block;
+  margin-inline-end: var(--size-4-3);
+}

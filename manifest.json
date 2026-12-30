@@ -1,0 +1,10 @@
+{
+  "id": "superbed-image-uploader",
+  "name": "Superbed Image Uploader",
+  "version": "1.0.0",
+  "minAppVersion": "1.11.4",
+  "description": "Upload selected or pasted images to Superbed and insert hosted image links in Markdown.",
+  "author": "Superbed",
+  "authorUrl": "https://www.superbed.cn/",
+  "isDesktopOnly": false
+}
