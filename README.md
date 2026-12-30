@@ -7,6 +7,9 @@ PicGo or another helper application.
 ## Requirements and cost
 
 - Obsidian 1.11.4 or later (uses the native Secret Storage API).
+  For real API keys, use a current version with encrypted Secret Storage
+  available; desktop encryption was introduced in
+  [Obsidian 1.11.5](https://obsidian.md/changelog/2026-01-20-desktop-v1.11.5/).
 - A Superbed account and API key, with an API-enabled subscription. API access
   is a paid Superbed service (Lite or higher); the plugin itself is free and
   open source. Check the [current pricing and account options](https://www.superbed.cc/?utm_source=obsidian&utm_medium=plugin)
@@ -23,7 +26,11 @@ PicGo or another helper application.
    [Superbed .cc account](https://www.superbed.cc/?utm_source=obsidian&utm_medium=plugin).
    See the [API documentation](https://www.superbed.cc/help?utm_source=obsidian&utm_medium=plugin).
    Keys selected in older previews are not reused automatically. Explicitly
-   select your .cc key before uploading.
+   select your .cc key before uploading. Before entering a real key, check
+   Obsidian's **Settings → Keychain** and ensure Secret Storage encryption is
+   available on your device. If Obsidian reports **Secrets are not encrypted**,
+   do not enter a real key until you have enabled or restored OS-backed
+   encryption.
 4. Optionally enable **Offer upload on image paste**. This is off by default.
 
 
@@ -65,8 +72,13 @@ check the endpoint's compatibility before uploading again. The plugin rejects
 non-success responses and inserts the original validated HTTPS URL returned
 by the API without rewriting the hostname, path or query. It never logs request details. The
 plugin stores only secret names and non-sensitive preferences in its data file;
-actual keys are managed through Obsidian Secret Storage, not stored by the
-plugin in vault data. Other installed plugins may be able to read secrets.
+actual keys are managed through
+[Obsidian Secret Storage](https://docs.obsidian.md/plugins/guides/secret-storage),
+not stored by this plugin in vault data. On supported desktop configurations,
+Obsidian uses operating-system-backed encryption for Secret Storage on disk.
+This plugin does not configure or guarantee that encryption; the host may
+warn that it is unavailable. Encryption at rest does not stop other
+installed plugins from accessing secrets, so only install plugins you trust.
 
 An HTTPS image link can be public and anyone with the link may be able to view
 the image. Rendering the link in a note also causes Obsidian to retrieve the
