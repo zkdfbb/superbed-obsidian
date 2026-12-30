@@ -5,14 +5,8 @@ const {
   MarkdownView
 } = require("obsidian");
 
-const ENDPOINTS = Object.freeze({
-  international: "https://api.superbed.cc/api/v1/upload/",
-  china: "https://api.superbed.cn/api/v1/upload/"
-});
-const REGION_LABEL = Object.freeze({
-  international: "International (.cc)",
-  china: "China mainland (.cn)"
-});
+const UPLOAD_ENDPOINT = "https://api.superbed.cc/api/v1/upload/";
+const DESTINATION_LABEL = "Superbed (.cc)";
 const MIME_EXT = Object.freeze({
   "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif",
   "image/webp": "webp", "image/avif": "avif", "image/bmp": "bmp"
@@ -32,9 +26,8 @@ function hasOwn(object, key) {
 function normalizeSettings(raw) {
   const source = raw && typeof raw === "object" ? raw : {};
   return {
-    region: hasOwn(ENDPOINTS, source.region) ? source.region : "international",
-    internationalSecret: typeof source.internationalSecret === "string" ? source.internationalSecret : "",
-    chinaSecret: typeof source.chinaSecret === "string" ? source.chinaSecret : "",
+    // Deliberately ignore legacy region/secret fields. Users must explicitly select their .cc key.
+    ccApiSecret: typeof source.ccApiSecret === "string" ? source.ccApiSecret : "",
     promptOnPaste: source.promptOnPaste === true
   };
 }
@@ -93,7 +86,7 @@ async function multipart(file) {
 }
 
 function safeHostedUrl(raw) {
-  if (typeof raw !== "string" || raw.length > 8192 || /[\s\x00-\x1f\x7f<>\\]/.test(raw)) {
+  if (typeof raw !== "string" || !/^https:\/\//i.test(raw) || raw.length > 8192 || /[\s\x00-\x1f\x7f<>\\]/.test(raw)) {
     throw new UploadProblem("Superbed returned an invalid image link.");
   }
   let url;
@@ -103,13 +96,13 @@ function safeHostedUrl(raw) {
   if (url.protocol !== "https:" || url.username || url.password || url.port || url.hash || !url.hostname) {
     throw new UploadProblem("Superbed did not return a safe HTTPS image link.");
   }
-  return url.href;
+  return raw;
 }
 
 async function parseUploadResponse(response) {
   if (!response || response.status < 200 || response.status >= 300) {
     if (response && [401, 403].includes(response.status)) {
-      throw new UploadProblem("API access denied. Check the API key, selected region, and subscription.");
+      throw new UploadProblem("API access denied. Check the API key, .cc account, and subscription.");
     }
     if (response && response.status === 429) {
       throw new UploadProblem("Upload limit reached. Try again later.");
@@ -131,17 +124,16 @@ async function parseUploadResponse(response) {
   return { id: result.id, url: safeHostedUrl(result.url) };
 }
 
-async function uploadImage(region, key, file) {
-  if (!hasOwn(ENDPOINTS, region)) throw new UploadProblem("Choose a supported Superbed region.");
+async function uploadImage(key, file) {
   if (typeof key !== "string" || !key.trim() || /[\r\n]/.test(key)) {
-    throw new UploadProblem("Set an API key for this region in Superbed Image Uploader settings.");
+    throw new UploadProblem("Set a Superbed .cc API key in Superbed Image Uploader settings.");
   }
   const parts = await multipart(file);
   let response;
   try {
     // Web Fetch deliberately fails closed on redirects. requestUrl lacks
     // explicit redirect control and could forward the custom API-key header.
-    response = await fetch(ENDPOINTS[region], {
+    response = await fetch(UPLOAD_ENDPOINT, {
       method: "POST",
       headers: { "X-API-Key": key.trim(), "Accept": "application/json",
         "Content-Type": parts.contentType },
@@ -152,8 +144,8 @@ async function uploadImage(region, key, file) {
       referrerPolicy: "no-referrer",
       cache: "no-store"
     });
-    if (response.redirected || (response.url && response.url !== ENDPOINTS[region])) {
-      throw new UploadProblem("Upload destination did not match the selected Superbed endpoint.");
+    if (response.redirected || (response.url && response.url !== UPLOAD_ENDPOINT)) {
+      throw new UploadProblem("Upload destination did not match the fixed Superbed endpoint.");
     }
   } catch (_) {
     // Raw errors can contain request details. Never log them or the key.
@@ -196,14 +188,15 @@ class UploadModal extends Modal {
     this.files = initialFiles || [];
     this.running = false;
     this.closed = false;
-    this.region = plugin.settings.region;
+    this.secretName = plugin.settings.ccApiSecret;
+    this.confirmedKey = plugin.secretFor();
   }
   onOpen() {
     const { contentEl } = this;
     contentEl.empty();
     contentEl.createEl("h2", { text: "Upload images to Superbed" });
     contentEl.createEl("p", {
-      text: "Upload only images you intend to share. Anyone with a returned image URL may be able to view it. Destination: " + REGION_LABEL[this.region] + "."
+      text: "Upload only images you intend to share. Anyone with a returned image URL may be able to view it. Destination: " + DESTINATION_LABEL + "."
     });
     this.status = contentEl.createEl("p", { cls: "superbed-upload-status", attr: { role: "status" } });
     this.input = contentEl.createEl("input", {
@@ -238,10 +231,10 @@ class UploadModal extends Modal {
     let key;
     try {
       validateFiles(this.files);
-      if (this.region !== this.plugin.settings.region) {
-        throw new UploadProblem("The configured region changed. Reopen the upload dialog.");
+      key = this.plugin.secretFor();
+      if (this.secretName !== this.plugin.settings.ccApiSecret || this.confirmedKey !== key) {
+        throw new UploadProblem("The configured API key changed. Reopen the upload dialog.");
       }
-      key = this.plugin.secretFor(this.region);
     } catch (err) {
       if (this.status) this.status.setText(err instanceof UploadProblem ? err.message : "Choose valid images and configure an API key.");
       return;
@@ -258,7 +251,10 @@ class UploadModal extends Modal {
         if (this.closed || this.plugin.stopped) break;
         this.status.setText("Uploading " + (index + 1) + " of " + files.length + "…");
         try {
-          results.push(await uploadImage(this.region, key, files[index]));
+          if (this.secretName !== this.plugin.settings.ccApiSecret || this.plugin.secretFor() !== key) {
+            throw new UploadProblem("The configured API key changed. Reopen the upload dialog.");
+          }
+          results.push(await uploadImage(key, files[index]));
         } catch (err) {
           errors.push("Image " + (index + 1) + ": " + (err instanceof UploadProblem ? err.message : "Upload failed."));
           // Authentication, quota, or other failures should not burn the rest of the batch.
@@ -364,37 +360,21 @@ class SuperbedSettingsTab extends PluginSettingTab {
     });
     const links = containerEl.createEl("p");
     for (const [label, url] of [
-      ["International account", "https://www.superbed.cc/?utm_source=obsidian&utm_medium=plugin"],
-      ["China mainland account", "https://www.superbed.cn/?utm_source=obsidian&utm_medium=plugin"],
-      ["API documentation", "https://www.superbed.cn/help?utm_source=obsidian&utm_medium=plugin"]
+      ["Superbed .cc account", "https://www.superbed.cc/?utm_source=obsidian&utm_medium=plugin"],
+      ["API documentation", "https://www.superbed.cc/help?utm_source=obsidian&utm_medium=plugin"]
     ]) {
       const link = links.createEl("a", { text: label, href: url });
       link.setAttribute("rel", "noopener noreferrer");
       link.addClass("superbed-account-link");
     }
-    new Setting(containerEl).setName("Region")
-      .setDesc("Select the API endpoint associated with your account.")
-      .addDropdown(dropdown => dropdown
-        .addOption("international", "International (.cc)")
-        .addOption("china", "China mainland (.cn)")
-        .setValue(this.plugin.settings.region)
+    new Setting(containerEl).setName("Superbed .cc API key")
+      .setDesc("Explicitly select or create your .cc API key in Secret Storage. Earlier preview keys are not reused automatically. Only the secret name is saved in plugin settings.")
+      .addComponent(el => new SecretComponent(this.app, el)
+        .setValue(this.plugin.settings.ccApiSecret)
         .onChange(async value => {
-          if (!hasOwn(ENDPOINTS, value)) return;
-          this.plugin.settings.region = value;
+          this.plugin.settings.ccApiSecret = typeof value === "string" ? value : "";
           await this.plugin.saveSettings();
         }));
-    for (const [region, settingName] of [
-      ["international", "internationalSecret"], ["china", "chinaSecret"]
-    ]) {
-      new Setting(containerEl).setName(REGION_LABEL[region] + " API key")
-        .setDesc("Select or create a key in Obsidian Secret Storage. Only the secret name is stored in the plugin settings.")
-        .addComponent(el => new SecretComponent(this.app, el)
-          .setValue(this.plugin.settings[settingName])
-          .onChange(async value => {
-            this.plugin.settings[settingName] = typeof value === "string" ? value : "";
-            await this.plugin.saveSettings();
-          }));
-    }
     new Setting(containerEl).setName("Offer upload on image paste")
       .setDesc("Off by default. For image-only clipboard pastes, show a confirmation before sending. Text and mixed-content pastes are untouched.")
       .addToggle(toggle => toggle.setValue(this.plugin.settings.promptOnPaste).onChange(async value => {
@@ -435,19 +415,19 @@ class SuperbedImageUploader extends Plugin {
     try { await this.saveData(normalizeSettings(this.settings)); }
     catch (_) { new Notice("Could not save Superbed settings."); }
   }
-  secretFor(region) {
-    const name = region === "china" ? this.settings.chinaSecret : this.settings.internationalSecret;
+  secretFor() {
+    const name = this.settings.ccApiSecret;
     if (!name || !this.app.secretStorage) {
-      throw new UploadProblem("Set an API key for this region in Superbed Image Uploader settings.");
+      throw new UploadProblem("Set a Superbed .cc API key in Superbed Image Uploader settings.");
     }
     const key = this.app.secretStorage.getSecret(name);
     if (typeof key !== "string" || !key.trim() || /[\r\n]/.test(key)) {
-      throw new UploadProblem("Set a valid API key for this region in Superbed Image Uploader settings.");
+      throw new UploadProblem("Set a valid Superbed .cc API key in Superbed Image Uploader settings.");
     }
     return key;
   }
   hasSecret() {
-    try { return Boolean(this.secretFor(this.settings.region)); } catch (_) { return false; }
+    try { return Boolean(this.secretFor()); } catch (_) { return false; }
   }
   openUpload(editor, ctx, files) {
     if (this.stopped || this.busy || this.uploadModal || this.resultModal) {
@@ -456,7 +436,7 @@ class SuperbedImageUploader extends Plugin {
     }
     if (!ctx?.file || !editor) return false;
     if (!this.hasSecret()) {
-      new Notice("Configure an API key in Superbed Image Uploader settings first.");
+      new Notice("Configure a Superbed .cc API key in Superbed Image Uploader settings first.");
       return false;
     }
     const position = editor.getCursor("to");

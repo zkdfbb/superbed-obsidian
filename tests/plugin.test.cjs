@@ -10,7 +10,7 @@ const { TextEncoder } = require("node:util");
 const MANIFEST = JSON.parse(fs.readFileSync(path.join(__dirname, "../manifest.json"), "utf8"));
 const SOURCE = fs.readFileSync(path.join(__dirname, "../main.js"), "utf8");
 const ID = "12345678-1234-1234-1234-123456789abc";
-const URL_VALUE = "https://pic.example.test/i/sample.jpg";
+const URL_VALUE = "https://Pic1.imgdd.cc/i/sample.jpg?format=original%2f";
 
 class Element {
   constructor(type, options = {}) {
@@ -103,7 +103,8 @@ async function setup({ data, responses, secret, editor } = {}) {
   const saved = [];
   const paste = {};
   const secrets = {
-    "key-intl": secret === undefined ? "test-placeholder-intl" : secret,
+    "key-cc": secret === undefined ? "test-placeholder-cc" : secret,
+    "key-intl": "test-placeholder-intl",
     "key-cn": "test-placeholder-cn"
   };
   const noteEditor = editor || new Editor();
@@ -121,7 +122,7 @@ async function setup({ data, responses, secret, editor } = {}) {
   };
   class Plugin {
     constructor(app) { this.app = app; }
-    async loadData() { return data ?? { internationalSecret: "key-intl", chinaSecret: "key-cn" }; }
+    async loadData() { return data ?? { ccApiSecret: "key-cc" }; }
     async saveData(options) { saved.push(JSON.parse(JSON.stringify(options))); }
     addSettingTab(tab) { this.tab = tab; }
     addCommand(command) { commands.push(command); }
@@ -204,7 +205,7 @@ test("command → file picker → confirmation sends one correct multipart file 
   const call = h.calls[0];
   assert.equal(call.url, "https://api.superbed.cc/api/v1/upload/");
   assert.equal(call.method, "POST");
-  assert.equal(call.headers["X-API-Key"], "test-placeholder-intl");
+  assert.equal(call.headers["X-API-Key"], "test-placeholder-cc");
   assert.equal(call.redirect, "error");
   assert.equal(call.credentials, "omit");
   assert.equal(call.mode, "cors");
@@ -223,26 +224,28 @@ test("command → file picker → confirmation sends one correct multipart file 
   assert.deepEqual(h.editor.insertions, ["![image](<" + URL_VALUE + ">)"]);
 });
 
-test("region settings bind distinct keys; settings persist only names and known preferences", async () => {
+test("legacy region and key names are ignored; new .cc secret selection is required", async () => {
   const h = await setup({ data: {
     region: "china", internationalSecret: "key-intl", chinaSecret: "key-cn",
     apiKey: "not-persisted"
   } });
   await h.plugin.saveSettings();
-  assert.deepEqual(h.saved[0], {
-    region: "china", internationalSecret: "key-intl", chinaSecret: "key-cn", promptOnPaste: false
-  });
-  const modal = h.openWith([mockFile()]);
-  await modal.start();
-  assert.equal(h.calls[0].headers["X-API-Key"], "test-placeholder-cn");
-  assert.equal(h.calls[0].url, "https://api.superbed.cn/api/v1/upload/");
+  assert.deepEqual(h.saved[0], { ccApiSecret: "", promptOnPaste: false });
+  assert.equal(h.show(), null);
+  assert.equal(h.calls.length, 0);
+  h.plugin.settings.ccApiSecret = "key-cc";
+  await h.plugin.saveSettings();
+  assert.deepEqual(h.saved[1], { ccApiSecret: "key-cc", promptOnPaste: false });
+  await h.openWith([mockFile()]).start();
+  assert.equal(h.calls[0].headers["X-API-Key"], "test-placeholder-cc");
+  assert.equal(h.calls[0].url, "https://api.superbed.cc/api/v1/upload/");
 });
 
 test("unconfigured key blocks command and never reads files or sends requests", async () => {
   const h = await setup({ secret: "" });
   assert.equal(h.show(), null);
   assert.equal(h.calls.length, 0);
-  assert.match(h.notices[0], /Configure an API key/);
+  assert.match(h.notices[0], /Configure a Superbed .cc API key/);
 });
 
 test("paste is disabled by default, opt-in only prompts and mixed content remains native", async () => {
@@ -371,22 +374,22 @@ test("settings links carry only static referral labels and no network request is
   h.plugin.tab.display();
   const linkList = h.plugin.tab.containerEl.children.find(child => child.type === "p" &&
     child.children.some(item => item.type === "a"));
-  assert.equal(linkList.children.length, 3);
+  assert.equal(linkList.children.length, 2);
   for (const link of linkList.children) {
     const url = new URL(link.options.href);
     assert.equal(url.searchParams.get("utm_source"), "obsidian");
     assert.equal(url.searchParams.get("utm_medium"), "plugin");
     assert.equal([...url.searchParams.keys()].length, 2);
-    assert.match(url.hostname, /^www\.superbed\.(cn|cc)$/);
+    assert.match(url.hostname, /^www\.superbed\.cc$/);
   }
   assert.equal(h.calls.length, 0);
 });
 
-test("a region switch after confirmation dialog opened prevents sending stale credentials", async () => {
+test("an API key switch after confirmation dialog opened prevents sending stale credentials", async () => {
   const h = await setup();
   const modal = h.openWith([mockFile()]);
-  h.plugin.settings.region = "china";
+  h.plugin.settings.ccApiSecret = "key-cn";
   await modal.start();
   assert.equal(h.calls.length, 0);
-  assert.match(modal.status.text, /region changed/);
+  assert.match(modal.status.text, /API key changed/);
 });
